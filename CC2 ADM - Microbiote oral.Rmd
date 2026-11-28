@@ -1,0 +1,39 @@
+---
+title: "CC2 ADM - Microbiote oral"
+author: "Lyna Moussaoui"
+date: "2026-11-28"
+output: html_document
+---
+
+## 1. Récupération des données
+
+Les données brutes de séquençage de l'article de Krieger et al. sont disponibles sur ENA sous l'identifiant PRJNA1312071.
+```{r}
+# Importation du tableau ENA
+runs_oral <- read.delim("runs.tsv")
+
+# Nombre de runs disponibles
+nrow(runs_oral)
+```
+Le tableau récupéré depuis ENA contient 64 runs de séquençage. Ces données correspondent aux séquences déposées par les auteurs de l'article sous l'identifiant PRJNA1312071.
+
+
+## 2. Préparation des données brutes
+```{r}
+# Extraction des liens de téléchargement
+links_oral <- unlist(strsplit(runs_oral$fastq_ftp, ";"))
+
+# Nombre de fichiers FASTQ
+length(links_oral)
+```
+
+
+## 3. Téléchargement des fichiers FASTQ
+```{r}
+# Préparation des liens de téléchargement
+links_oral <- paste0("https://", links_oral)
+
+# Enregistrement des liens dans un fichier texte
+writeLines(links_oral, "links.txt")
+```
+
