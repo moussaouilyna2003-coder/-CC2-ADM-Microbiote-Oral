@@ -183,3 +183,251 @@ out_oral <- filterAndTrim(
 head(out_oral)
 ```
 
+```{r}
+# Pourcentage de lectures conservées après filtrage
+retention_oral <- out_oral[, "reads.out"] / out_oral[, "reads.in"] * 100
+
+summary(retention_oral)
+```
+
+```{r}
+# Sauvegarde des résultats du filtrage
+saveRDS(out_oral, "out_oral.rds")
+```
+
+Interprétation
+Après le filtrage, on conserve en moyenne 42,39 % des lectures par run. Le pourcentage de conservation varie entre 7,41 % et 54,43 %. On remarque donc une perte importante des lectures, qui pourrait être liée à la faible qualité des séquences Reverse observée précédemment.
+
+## 7. Apprentissage des taux d'erreur
+
+DADA2 estime les taux d'erreur à partir des séquences filtrées afin de distinguer les erreurs de séquençage des véritables variants biologiques.
+
+### 7.1. Apprentissage des erreurs Forward
+```{r}
+# Estimation des taux d'erreur Forward
+errF_oral <- learnErrors(filtFs_oral, multithread = 2)
+```
+
+#nterprétation
+Pour l'apprentissage des taux d'erreur des lectures Forward, DADA2 utilise 429 391 lectures provenant de 9 échantillons, soit environ 103 millions de bases. Ces données permettent d'estimer les taux d'erreur de séquençage.
+
+### 7.2. Apprentissage des erreurs Reverse
+
+```{r}
+# Estimation des taux d'erreur Reverse
+errR_oral <- learnErrors(filtRs_oral, multithread = 2)
+```
+
+
+#Interprétation
+Pour les lectures Reverse, DADA2 utilise 483 050 lectures provenant de 10 runs, soit environ 106 millions de bases. On remarque que le nombre de lectures utilisées est plus élevé que pour les Forward, ce qui s'explique par leur longueur plus faible après la troncature.
+
+### 7.3. Visualisation des modèles d'erreur
+
+On compare les taux d'erreur observés et estimés en fonction du score de qualité.
+
+```{r}
+# Visualisation du modèle d'erreur Forward
+plotErrors(errF_oral, nominalQ = TRUE)
+```
+
+#Interprétation
+
+On remarque que plus le score de qualité augmente, plus le taux d'erreur diminue. Les courbes noires sont proches des points observés, malgré quelques écarts avec les courbes théoriques rouges. Le modèle d'erreur obtenu est donc globalement satisfaisant.
+
+### 7.4. Visualisation du modèle d'erreur Reverse
+```{r}
+# Visualisation du modèle d'erreur Reverse
+plotErrors(errR_oral, nominalQ = TRUE)
+```
+
+#Interprétation
+Comme pour les lectures Forward, on remarque que le taux d’erreur diminue lorsque le score de qualité augmente. Les courbes noires suivent assez bien les points observés, malgré quelques écarts avec les courbes rouges. Le modèle obtenu est donc satisfaisant pour poursuivre l’analyse.
+
+
+## 8. Inférence des ASV
+
+À partir des taux d'erreur estimés précédemment, DADA2 distingue les véritables variants de séquences (ASV) des erreurs de séquençage.
+
+### 8.1. Inférence des ASV Forward
+
+On utilise le modèle d'erreur obtenu précédemment pour distinguer les vrais variants de séquences des erreurs de séquençage.
+
+```{r}
+# Inférence des ASV Forward
+dadaFs_oral <- dada(filtFs_oral, err=errF_oral, multithread=2)
+
+# Résultat du premier run
+dadaFs_oral[[1]]
+```
+
+#Interprétation
+
+Pour le premier run, on obtient 110 variants à partir de 13 309 séquences uniques. Cette diminution s'explique par la correction des erreurs de séquençage à l'aide du modèle d'erreur.
+
+### 8.2. Inférence des ASV Reverse
+
+On applique la même méthode aux lectures Reverse en utilisant leur propre modèle d'erreur.
+
+```{r}
+# Inférence des ASV Reverse
+dadaRs_oral <- dada(filtRs_oral, err=errR_oral, multithread=2)
+
+# Résultat du premier run
+dadaRs_oral[[1]]
+```
+#Interprétation
+Pour le premier run, on obtient 50 variants à partir de 16 290 séquences uniques. Le nombre de variants obtenus est plus faible que pour les Forward, malgré un nombre de séquences uniques plus élevé au départ. Cette différence pourrait être liée à la qualité plus faible des lectures Reverse.
+
+## 9. Fusion des lectures Forward et Reverse
+
+On fusionne les lectures Forward et Reverse grâce à leur région de chevauchement afin de reconstituer la séquence de l'amplicon.
+
+```{r}
+# Fusion des lectures Forward et Reverse
+mergers_oral <- mergePairs(
+  dadaFs_oral, filtFs_oral,
+  dadaRs_oral, filtRs_oral,
+  verbose = TRUE
+)
+
+# Résultat de la fusion pour le premier run
+head(mergers_oral[[1]])
+```
+# Interprétation 
+Pour le premier run, on obtient 44 227 paires fusionnées sur 45 365, soit environ 97,5 %. Dans le tableau, on remarque un chevauchement de 15 ou 37 nucléotides sans mismatch ni indel. On peut donc dire que les longueurs de troncature choisies permettent une bonne fusion des lectures pour ce run.
+
+## 10. Construction de la table des ASV
+
+On construit une table qui contient les ASV obtenus après la fusion ainsi que leur abondance dans chaque run.
+
+```{r}
+# Construction de la table des ASV
+seqtab_oral <- makeSequenceTable(mergers_oral)
+
+# Dimensions de la table
+dim(seqtab_oral)
+```
+
+#Interprétation
+On obtient une table de 64 lignes et 28 646 colonnes. Les lignes correspondent aux runs et les colonnes aux ASV obtenus après la fusion des lectures.
+Le nombre d'ASV est assez élevé.
+
+
+### 10.1. Distribution des longueurs des ASV
+
+On vérifie la longueur des séquences obtenues après la fusion des lectures.
+
+```{r}
+# Distribution des longueurs des ASV
+table(nchar(getSequences(seqtab_oral)))
+```
+
+
+#Interprétation
+La longueur des séquences varie entre 240 et 448 pb. On remarque que la longueur la plus représentée est de 445 pb avec 11 799 ASV, ce qui est cohérent avec la région V3-V4 étudiée. On retrouve aussi des séquences plus courtes
+
+## 11. Suppression des chimères
+
+Lors de la PCR, des séquences chimériques peuvent se former par association de fragments provenant de différentes séquences. On élimine ces chimères pour éviter de surestimer la diversité bactérienne.
+
+```{r}
+# Suppression des séquences chimériques
+seqtab.nochim_oral <- removeBimeraDenovo(
+  seqtab_oral,
+  method = "consensus",
+  multithread = 2,
+  verbose = TRUE
+)
+
+# Dimensions de la table après suppression des chimères
+dim(seqtab.nochim_oral)
+```
+
+#Interprétation
+Après la suppression des chimères, on passe de 28 646 à 5 798 ASV. On remarque qu'une grande partie des ASV est identifiée comme chimérique. Le nombre de runs reste le même (64).
+
+### 11.1. Proportion de lectures non chimériques
+
+On calcule la proportion de lectures conservées après la suppression des chimères.
+
+```{r}
+# Proportion de lectures conservées
+sum(seqtab.nochim_oral)/sum(seqtab_oral)
+```
+
+#Interprétation
+
+| Paramètre | Pourcentage |
+|---|---:|
+| ASV éliminés | 79,76 % |
+| ASV conservés | 20,24 % |
+| Lectures éliminées | 9,64 % |
+| Lectures conservées | 90,36 % |
+
+On remarque que malgré la suppression de 79,76 % des ASV,
+"on conserve 90,36 % des lectures. Cela montre que les
+chimères étaient nombreuses mais peu abondantes.
+
+
+## 12. Suivi du nombre de lectures
+
+On suit le nombre de lectures conservées à chaque étape du pipeline afin de voir à quel niveau les pertes sont les plus importantes.
+
+```{r}
+# Nombre de lectures à chaque étape
+getN <- function(x) sum(getUniques(x))
+
+track_oral <- cbind(
+  out_oral,
+  sapply(dadaFs_oral, getN),
+  sapply(dadaRs_oral, getN),
+  sapply(mergers_oral, getN),
+  rowSums(seqtab.nochim_oral)
+)
+
+# Noms des colonnes et des lignes
+colnames(track_oral) <- c("input", "filtered", "denoisedF",
+                         "denoisedR", "merged", "nonchim")
+
+rownames(track_oral) <- sample.names_oral
+
+# Affichage des premiers résultats
+head(track_oral)
+```
+
+#Interprétation
+On perd une grande partie des lectures lors du filtrage, probablement à cause de la faible qualité des Reverse. Les pertes sont moins importantes lors du débruitage et de la fusion. Pour le dernier run, on passe de 32 630 à 19 241 lectures après la suppression des chimères.
+
+### 12.1. Bilan global du pipeline
+
+On calcule le nombre total de lectures conservées à chaque étape du pipeline.
+
+```{r}
+# Nombre total de lectures à chaque étape
+colSums(track_oral)
+
+# Pourcentage final de lectures conservées
+sum(track_oral[, "nonchim"]) / sum(track_oral[, "input"]) * 100
+```
+
+#Interprétation
+Au départ, on a environ 7,4 millions de lectures. À la fin du pipeline, il nous reste environ 2,7 millions de lectures, soit 36,70 %. La plus grande perte se fait lors du filtrage. Les autres étapes entraînent moins de pertes.
+
+```{r}
+# Sauvegarde des résultats
+saveRDS(seqtab.nochim_oral, "seqtab.nochim_oral.rds")
+saveRDS(track_oral, "track_oral.rds")
+```
+
+
+## 13. Assignation taxonomique
+
+On attribue une taxonomie aux ASV obtenus en utilisant une base de données de référence.
+
+## 13. Assignation taxonomique
+
+### 13.1. Choix de la base de données
+
+Les auteurs ont utilisé la base HOMD pour identifier les bactéries du microbiote buccal. Dans notre analyse, on utilise la base SILVA.
+
