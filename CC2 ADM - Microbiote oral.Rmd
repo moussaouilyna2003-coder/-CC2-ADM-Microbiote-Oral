@@ -26,7 +26,7 @@ links_oral <- unlist(strsplit(runs_oral$fastq_ftp, ";"))
 # Nombre de fichiers FASTQ
 length(links_oral)
 ```
-
+On obtient 128 fichiers FASTQ pour 64 runs. Le séquençage étant réalisé en paired-end, chaque run correspond à deux fichiers, Forward et Reverse.
 
 ## 3. Téléchargement des fichiers FASTQ
 ```{r}
@@ -35,5 +35,151 @@ links_oral <- paste0("https://", links_oral)
 
 # Enregistrement des liens dans un fichier texte
 writeLines(links_oral, "links.txt")
+```
+
+
+
+## 4. Préparation des données
+
+On utilise le package DADA2 pour traiter les séquences brutes et identifier les ASV.
+
+###4.1. Chargement du package DADA2
+```{r}
+# Chargement du package DADA2
+library(dada2)
+packageVersion("dada2")
+
+# Chemin vers les données
+path_oral <- "/home/rstudio/CC2_Microbiote_Oral/data"
+```
+
+### 4.2. Identification des fichiers Forward et Reverse
+On sépare les fichiers FASTQ en deux listes correspondant aux lectures Forward et Reverse.
+
+```{r}
+# Liste des fichiers Forward et Reverse
+fnFs_oral <- sort(list.files(path_oral, pattern="_1.fastq.gz", full.names=TRUE))
+fnRs_oral <- sort(list.files(path_oral, pattern="_2.fastq.gz", full.names=TRUE))
+
+# Nombre de fichiers Forward et Reverse
+length(fnFs_oral)
+length(fnRs_oral)
+```
+
+On obtient 64 fichiers Forward et 64 fichiers Reverse, soit 64 paires de fichiers FASTQ.
+
+### 4.3. Extraction des identifiants des échantillons
+On extrait les identifiants SRR à partir des noms des fichiers FASTQ pour identifier chaque run de séquençage.
+
+```{r}
+# Extraction des identifiants
+sample.names_oral <- sapply(strsplit(basename(fnFs_oral), "_"), `[`, 1)
+
+# Affichage des premiers identifiants
+head(sample.names_oral)
+```
+
+On obtient les identifiants SRR sans les extensions des fichiers FASTQ. Ces identifiants seront utilisés pour associer les lectures Forward et Reverse d'un même run.
+
+### 4.4. Vérification des paires Forward et Reverse
+On vérifie que chaque fichier Forward correspond au fichier Reverse du même run.
+
+```{r}
+# Extraction des identifiants Reverse
+sample.namesR_oral <- sapply(strsplit(basename(fnRs_oral), "_"), `[`, 1)
+
+# Comparaison des identifiants Forward et Reverse
+identical(sample.names_oral, sample.namesR_oral)
+```
+
+Le résultat TRUE montre que les identifiants des fichiers Forward et Reverse sont identiques et classés dans le même ordre.
+
+
+## 5. Visualisation des profils de qualité
+
+On visualise la qualité des lectures Forward et Reverse afin de choisir les paramètres de filtrage et de troncature.
+
+### 5.1. Profil de qualité des lectures Forward
+
+```{r}
+# Profil de qualité des deux premières lectures Forward
+plotQualityProfile(fnFs_oral[1:2])
+```
+# Interprétation
+On observe que les deux profils présentent une évolution similaire. La qualité des lectures Forward est bonne au début, avec des scores de qualité supérieurs à Q30. À partir de 100 pb, la qualité commence à diminuer progressivement, avec une diminution plus importante après 200 pb. Une troncature sera donc nécessaire pour éliminer la partie de faible qualité.
+
+### 5.2. Profil de qualité des lectures Reverse
+```{r}
+# Profil de qualité des deux premiers fichiers Reverse
+plotQualityProfile(fnRs_oral[1:2])
+```
+
+# Interprétation
+On observe que la qualité des lectures Reverse est bonne au début, avec des scores supérieurs à Q30. Cependant, à partir de 100 pb environ, la qualité diminue progressivement et devient faible après 200 pb. En comparant les deux profils Forward et Reverse, on remarque que les lectures Reverse présentent une diminution de qualité plus importante.
+
+
+### 5.3. Choix des paramètres de troncature
+D'après les profils de qualité, on remarque que les lectures Reverse perdent leur qualité plus rapidement que les lectures Forward. En consultant le script des auteurs sur GitHub, on retrouve une troncature à 250 pb pour les Forward et à 230 pb pour les Reverse, avec élimination des 10 premiers nucléotides de chaque lecture. On choisit donc de conserver ces paramètres pour notre analyse.
+
+## 6. Filtrage et troncature des séquences
+
+### 6.1. Préparation des fichiers de sortie
+
+Les séquences filtrées seront enregistrées dans un dossier filtered afin de conserver les fichiers bruts.
+
+```{r}
+# Chemins des fichiers filtrés
+filtFs_oral <- file.path(path_oral, "filtered", paste0(sample.names_oral, "_F_filt.fastq.gz"))
+filtRs_oral <- file.path(path_oral, "filtered", paste0(sample.names_oral, "_R_filt.fastq.gz"))
+
+# Attribution des noms
+names(filtFs_oral) <- sample.names_oral
+names(filtRs_oral) <- sample.names_oral
+```
+
+
+### 6.2. Filtrage et troncature des séquences
+
+Cette étape permet d'éliminer les lectures de mauvaise qualité. On reprend les paramètres de troncature utilisés par les auteurs de l'article.
+```{r}
+# Test du filtrage sur les deux premiers runs
+out_test_oral <- filterAndTrim(
+  fnFs_oral[1:2], filtFs_oral[1:2],
+  fnRs_oral[1:2], filtRs_oral[1:2],
+  truncLen = c(250, 230),
+  trimLeft = c(10, 10),
+  maxN = 0,
+  maxEE = c(2, 2),
+  truncQ = 2,
+  rm.phix = TRUE,
+  compress = TRUE,
+  multithread = 2
+)
+
+out_test_oral
+```
+#Interprétation
+Après le filtrage, on passe de 125 503 à 46 034 lectures pour le premier run et de 155 649 à 62 769 pour le deuxième. On conserve respectivement 36,7 % et 40,3 % des lectures. Cette perte importante pourrait s'expliquer par la faible qualité des lectures Reverse observée précédemment. Malgré cette perte, le nombre de lectures conservées reste intéressant pour poursuivre l'analyse.
+
+
+### 6.3. Filtrage de l'ensemble des séquences
+
+Après le test réalisé sur les deux premiers runs, on applique les mêmes paramètres de filtrage à l'ensemble des données.
+```{r}
+# Filtrage de l'ensemble des séquences
+out_oral <- filterAndTrim(
+  fnFs_oral, filtFs_oral,
+  fnRs_oral, filtRs_oral,
+  truncLen = c(250, 230),
+  trimLeft = c(10, 10),
+  maxN = 0,
+  maxEE = c(2, 2),
+  truncQ = 2,
+  rm.phix = TRUE,
+  compress = TRUE,
+  multithread = 2
+)
+
+head(out_oral)
 ```
 
