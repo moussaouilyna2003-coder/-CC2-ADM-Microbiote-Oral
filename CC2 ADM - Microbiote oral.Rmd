@@ -425,8 +425,6 @@ saveRDS(track_oral, "track_oral.rds")
 
 On attribue une taxonomie aux ASV obtenus en utilisant une base de données de référence.
 
-## 13. Assignation taxonomique
-
 ### 13.1. Choix de la base de données
 
 Les auteurs ont utilisé la base HOMD pour identifier les bactéries du microbiote buccal. Dans notre analyse, on utilise la base SILVA.
@@ -436,69 +434,19 @@ Les auteurs ont utilisé la base HOMD pour identifier les bactéries du microbio
 On utilise la base SILVA 138.2 disponible sur la VM IFB pour attribuer une taxonomie aux ASV non chimériques.
 
 ```{r}
-# Chemin vers la base SILVA
-silva_oral <- "/home/rstudio/ifbdata/public/silva/silva_138.2/silva_nr99_v138.2_toGenus_trainset.fa.gz"
-
-# Récupération des séquences des ASV
-asv_oral <- colnames(seqtab.nochim_oral)
-
-# Séparation des ASV en lots de 100
-lots_oral <- split(asv_oral, ceiling(seq_along(asv_oral)/100))
-
-# Dossier de sauvegarde des résultats
-dir.create("taxonomie_lots", showWarnings = FALSE)
-
-# Assignation taxonomique par lots
-for (i in seq_along(lots_oral)) {
-
-  fichier <- file.path("taxonomie_lots", paste0("lot_", i, ".rds"))
-
-  if (!file.exists(fichier)) {
-
-    cat("Lot", i, "/", length(lots_oral), "\n")
-
-    taxa_lot <- assignTaxonomy(
-      lots_oral[[i]],
-      silva_oral,
-      multithread = FALSE
-    )
-
-    saveRDS(taxa_lot, fichier)
-    rm(taxa_lot)
-    gc()
-  }
-}
-
-# Regroupement des résultats
-taxa_oral <- do.call(rbind, lapply(seq_along(lots_oral), function(i) {
-  readRDS(file.path("taxonomie_lots", paste0("lot_", i, ".rds")))
-}))
-
-# Vérification des dimensions
-dim(taxa_oral)
-
-# Sauvegarde de la table taxonomique
-saveRDS(taxa_oral, "taxa_oral.rds")
-```
-#Interprétation
-Après l'assignation taxonomique, on obtient une table de 5 798 lignes et 6 colonnes. Les lignes correspondent aux ASV et les colonnes aux différents rangs taxonomiques, du règne jusqu'au genre.
-
-
-### 13.3. Assignation taxonomique au niveau de l'espèce
-
-On complète l'assignation taxonomique en utilisant la base SILVA pour identifier les ASV au niveau de l'espèce lorsque cela est possible.
-
-```{r}
 # Assignation au niveau de l'espèce
-taxa_oral <- addSpecies(
+taxa_species_oral <- addSpecies(
   taxa_oral,
-  "/home/rstudio/ifbdata/public/silva/silva_138.2/silva_v138.2_assignSpecies.fa.gz"
+  "reference/silva_v138.2_assignSpecies.fa.gz"
 )
 
-# Dimensions de la table taxonomique
-dim(taxa_oral)
+# Vérification des dimensions
+dim(taxa_species_oral)
 
 # Sauvegarde des résultats
-saveRDS(taxa_oral, "taxa_species_oral.rds")
+saveRDS(taxa_species_oral, "taxa_species_oral.rds")
 ```
+
+
+
 
